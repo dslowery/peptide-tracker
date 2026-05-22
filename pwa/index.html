@@ -1,0 +1,551 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="PepTracker">
+<meta name="theme-color" content="#e8b84b">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<title>Peptide Tracker</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;700&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg:#080b0f;--surface:#0e1318;--surface2:#141a22;--surface3:#1a2230;
+  --border:#1e2a38;--border2:#253040;
+  --gold:#e8b84b;--gold2:#c49a2e;--gold-dim:#3a2e10;
+  --blue:#4a9edd;--blue-dim:#102030;
+  --green:#3db87a;--green-dim:#0d2018;
+  --red:#e05c4a;--red-dim:#2a1010;
+  --purple:#9b6fd4;--purple-dim:#1e1030;
+  --teal:#3abfb0;--teal-dim:#0d2820;
+  --orange:#e07840;--orange-dim:#2a1808;
+  --text:#dde4ee;--text2:#8a96a8;--text3:#4a5668;
+  --font-mono:'JetBrains Mono',monospace;
+  --font-display:'Syne',sans-serif;
+}
+html,body{background:var(--bg);color:var(--text);font-family:var(--font-mono);min-height:100vh;font-size:13px}
+#root{min-height:100vh}
+button{cursor:pointer;font-family:var(--font-mono)}
+input,select,textarea{font-family:var(--font-mono)}
+::-webkit-scrollbar{width:4px;height:4px}
+::-webkit-scrollbar-track{background:var(--bg)}
+::-webkit-scrollbar-thumb{background:var(--border2);border-radius:2px}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect, useRef } = React;
+
+// ─── SEED DATA ───────────────────────────────────────────────────────────────
+const HISTORY_PERIODS = [
+  {
+    id: 'transcend_2024',
+    label: 'Transcend Clinic',
+    dateRange: 'Mar 2024 – ~Jul 2024',
+    color: 'var(--purple)',
+    dim: 'var(--purple-dim)',
+    peptides: [
+      { name: 'BPC-157', source: 'Transcend', vials: '4 × 15mg/7.5ml', dose: '500mcg/day', freq: 'Daily', units: '25 units', notes: '4 vials total' },
+      { name: 'TB-500', source: 'Transcend', vials: '4 × 15mg/7ml', dose: '~1.5–1.75mg', freq: '2×/week', units: 'est.', notes: 'Approximately 4 months' },
+      { name: 'Tirzepatide', source: 'Transcend', vials: '2 × 2ml (20mg/ml)', dose: 'See notes', freq: 'Weekly', units: 'see notes', notes: 'Mo1: 2.5mg (12.5u) · Mo2–3: 5mg (25u) · Mo4: 7.5mg (37.5u)' },
+    ]
+  },
+  {
+    id: 'aug_2025',
+    label: 'BPC/TB Blend Stack',
+    dateRange: 'Aug 26, 2025',
+    color: 'var(--teal)',
+    dim: 'var(--teal-dim)',
+    peptides: [
+      { name: 'BPC-157 / TB-500 Blend', source: 'Unknown', vials: '10/10mg blend / 3ml vial', dose: '1mg ea (actual)', freq: 'M–F', units: '30 units', notes: '⚠ Calculation error — intended 500mcg each, actually dosed 1000mcg each. 30 units drawn.' },
+    ]
+  },
+  {
+    id: 'sep_2025',
+    label: 'Sept 2025 Protocol',
+    dateRange: 'Sep 13 – ~Oct 3, 2025',
+    color: 'var(--blue)',
+    dim: 'var(--blue-dim)',
+    peptides: [
+      { name: 'Retatrutide', source: 'Unknown', vials: '12mg/3ml (4mg/ml)', dose: 'variable', freq: 'Weekly', units: 'variable', notes: '9/13: 1mg (25u) · 9/17: 500mcg (13u) · 9/20: 3mg (75u) · 9/27: 4mg (100u) · 10/3: 3.5mg (87u)' },
+      { name: 'GHK-Cu / BPC-157 / TB-500 Blend', source: 'Unknown', vials: '50/10/10mg blend / 3ml', dose: '2.5/0.5/0.5mg', freq: 'Daily', units: '15 units', notes: '9/13: ⚠ Accidental triple dose 7.5/1.5/1.5mg (45u) — waited 3 days\n9/16: Stomach · 9/17–19: Right knee · 9/22–23: Right shoulder · 9/24: Both thighs · 9/25: Left shoulder · 9/27: Right shoulder' },
+    ]
+  },
+];
+
+const RETA_LOGS = [
+  { date:'2026-03-05', dose:2.0, units:15, vial:'V1 (14mg/ml)', notes:'Week 1 start' },
+  { date:'2026-03-12', dose:3.5, units:25, vial:'V1', notes:'Week 2' },
+  { date:'2026-03-19', dose:3.5, units:25, vial:'V1', notes:'Week 3' },
+  { date:'2026-03-26', dose:2.0, units:15, vial:'V1', notes:'Week 4a' },
+  { date:'2026-03-30', dose:1.5, units:11, vial:'V1', notes:'Week 4b' },
+  { date:'2026-04-02', dose:3.5, units:25, vial:'V1', notes:'Week 5' },
+  { date:'2026-04-09', dose:3.5, units:25, vial:'V1', notes:'Week 6' },
+  { date:'2026-04-16', dose:5.0, units:36, vial:'V1', notes:'Week 7' },
+  { date:'2026-04-23', dose:6.5, units:23, vial:'V2 (28mg/ml)', notes:'Week 8 — new 24mg vial, COA 28mg' },
+  { date:'2026-04-30', dose:4.0, units:14, vial:'V2', notes:'Week 9a — split dose plan' },
+  { date:'2026-05-01', dose:4.0, units:14, vial:'V2', notes:'Week 9b — proceeded with second 4mg' },
+  { date:'2026-05-07', dose:8.0, units:28, vial:'V3 (28mg/ml)', notes:'Week 10 — new 24mg vial, COA 28.14mg' },
+  { date:'2026-05-14', dose:8.0, units:28, vial:'V3+V4', notes:'Week 11 — 15mg from prev vial, 13mg from new' },
+  { date:'2026-05-22', dose:8.0, units:28, vial:'V4', notes:'Week 12 — current dose' },
+];
+
+const BPC_LOGS = [
+  { date:'2026-03-19', dose:0.5, units:8, site:'Right shoulder', notes:'Start · 12mg/2ml recon' },
+  { date:'2026-03-20', dose:0.5, units:8, site:'Right shoulder', notes:'' },
+  { date:'2026-03-21', dose:0.5, units:8, site:'Right shoulder', notes:'' },
+  { date:'2026-03-24', dose:0.5, units:8, site:'Right shoulder', notes:'' },
+  { date:'2026-03-25', dose:0.5, units:8, site:'Right shoulder', notes:'' },
+  { date:'2026-03-26', dose:0.5, units:8, site:'Right shoulder', notes:'' },
+  { date:'2026-03-27', dose:0.5, units:8, site:'Right shoulder', notes:'' },
+  { date:'2026-03-28', dose:0.5, units:8, site:'Right shoulder', notes:'' },
+  { date:'2026-03-31', dose:0.5, units:8, site:'Right shoulder', notes:'Through 4/2' },
+  { date:'2026-04-03', dose:1.0, units:17, site:'Both shoulders', notes:'Bilateral day' },
+  { date:'2026-04-06', dose:0.5, units:8, site:'Right shoulder', notes:'Through 4/8' },
+  { date:'2026-04-09', dose:1.0, units:16, site:'Right shoulder + left hip', notes:'Bilateral' },
+  { date:'2026-04-10', dose:0.5, units:8, site:'Abdomen', notes:'Through 4/17 — moved to abdomen' },
+  { date:'2026-04-20', dose:0.3, units:5, site:'Abdomen', notes:'Last of pen' },
+  { date:'2026-04-21', dose:0.5, units:8, site:'Left hip', notes:'Through 4/29 — moved to left hip' },
+  { date:'2026-04-29', dose:0.5, units:8, site:'Left hip', notes:'⏸ PAUSED — PRP treatment 5/6' },
+];
+
+const TB_LOGS = [
+  { date:'2026-03-19', dose:1.5, units:15, notes:'11mg/ml recon · Mon' },
+  { date:'2026-03-21', dose:1.5, units:15, notes:'Thu' },
+  { date:'2026-03-24', dose:1.5, units:15, notes:'Mon' },
+  { date:'2026-03-27', dose:1.5, units:15, notes:'Thu' },
+  { date:'2026-03-31', dose:1.5, units:15, notes:'Mon' },
+  { date:'2026-04-03', dose:1.5, units:15, notes:'Thu' },
+  { date:'2026-04-07', dose:1.5, units:15, notes:'Mon' },
+  { date:'2026-04-10', dose:1.5, units:15, notes:'Thu' },
+  { date:'2026-04-14', dose:1.5, units:15, notes:'Mon' },
+  { date:'2026-04-17', dose:1.5, units:15, notes:'Thu' },
+  { date:'2026-04-21', dose:1.5, units:15, notes:'Mon' },
+  { date:'2026-04-24', dose:1.5, units:15, notes:'Thu' },
+  { date:'2026-04-28', dose:1.5, units:15, notes:'⏸ PAUSED — PRP treatment 5/6' },
+];
+
+const CURRENT_PROTOCOL = [
+  { name:'Retatrutide', color:'var(--gold)', status:'active', dose:'8mg', freq:'Weekly · bedtime', site:'SubQ abdomen', vialInfo:'24mg vial · COA 28mg · 28mg/ml recon', cycleNote:'Hold 8mg ~2mo then titrate down', paused:false },
+  { name:'BPC-157', color:'var(--orange)', status:'paused', dose:'500mcg', freq:'M–F · post-WO or midday', site:'Near target tissue', vialInfo:'10mg vial · 12mg/2ml recon · 6mg/ml', cycleNote:'⏸ Paused for PRP recovery — resume ~4–6wks post 5/6', paused:true },
+  { name:'TB-500', color:'var(--gold)', status:'paused', dose:'1.5mg', freq:'Mon + Thu', site:'SubQ anywhere', vialInfo:'10mg vial · 11mg/1ml recon · 11mg/ml', cycleNote:'⏸ Paused for PRP recovery — resume ~4–6wks post 5/6', paused:true },
+  { name:'CJC-1295 no DAC + Ipamorelin', color:'var(--purple)', status:'planned', dose:'200mcg each', freq:'2×/day wake+bed · M–F only', site:'SubQ abdomen', vialInfo:'Combined vial 5mg/5mg per 10mg', cycleNote:'Not yet started — 12wk on / 4–6wk off when active', paused:false },
+  { name:'MOTS-c', color:'var(--green)', status:'planned', dose:'5mg', freq:'Mon + Wed pre-WO', site:'SubQ', vialInfo:'10mg vial — not yet used', cycleNote:'Not yet started — 8–12wk on / 4wk off when active', paused:false },
+  { name:'GHK-Cu', color:'var(--teal)', status:'planned', dose:'1mg', freq:'M–F with BPC syringe', site:'SubQ near BPC site', vialInfo:'TBD', cycleNote:'Not yet started', paused:false },
+  { name:'KPV', color:'var(--blue)', status:'planned', dose:'200mcg', freq:'M–F with BPC syringe', site:'SubQ near BPC site', vialInfo:'TBD', cycleNote:'Not yet started', paused:false },
+];
+
+const STATUS_COLORS = { active:'var(--green)', paused:'var(--orange)', planned:'var(--text3)' };
+const STATUS_LABELS = { active:'ACTIVE', paused:'PAUSED', planned:'PLANNED' };
+
+// ─── COMPONENTS ──────────────────────────────────────────────────────────────
+const Badge = ({color, children, small}) => (
+  <span style={{
+    display:'inline-block', padding: small ? '1px 6px':'2px 8px',
+    borderRadius:'2px', fontSize: small ? '0.62rem':'0.68rem',
+    fontWeight:700, letterSpacing:'0.08em', textTransform:'uppercase',
+    background:`color-mix(in srgb, ${color} 15%, transparent)`,
+    border:`1px solid color-mix(in srgb, ${color} 40%, transparent)`,
+    color
+  }}>{children}</span>
+);
+
+const SectionHeader = ({children, accent='var(--gold)'}) => (
+  <div style={{display:'flex',alignItems:'center',gap:10,marginBottom:16}}>
+    <div style={{width:3,height:18,background:accent,borderRadius:2,flexShrink:0}}/>
+    <span style={{fontFamily:'var(--font-display)',fontWeight:700,fontSize:'1rem',color:accent,letterSpacing:'0.04em'}}>{children}</span>
+  </div>
+);
+
+const Card = ({children, style={}}) => (
+  <div style={{background:'var(--surface)',border:'1px solid var(--border)',borderRadius:8,padding:'14px 16px',...style}}>
+    {children}
+  </div>
+);
+
+// ─── TAB: CURRENT PROTOCOL ───────────────────────────────────────────────────
+const CurrentProtocol = () => (
+  <div>
+    <SectionHeader>Current Protocol Status</SectionHeader>
+    <div style={{display:'flex',flexDirection:'column',gap:8}}>
+      {CURRENT_PROTOCOL.map(p => (
+        <Card key={p.name} style={{borderLeft:`3px solid color-mix(in srgb, ${p.color} 60%, transparent)`}}>
+          <div style={{display:'flex',justifyContent:'space-between',alignItems:'flex-start',flexWrap:'wrap',gap:8}}>
+            <div style={{display:'flex',alignItems:'center',gap:10}}>
+              <span style={{fontFamily:'var(--font-display)',fontWeight:700,fontSize:'0.95rem',color:p.color}}>{p.name}</span>
+              <Badge color={STATUS_COLORS[p.status]} small>{STATUS_LABELS[p.status]}</Badge>
+            </div>
+            <span style={{fontSize:'0.7rem',color:'var(--text3)',fontStyle:'italic'}}>{p.vialInfo}</span>
+          </div>
+          <div style={{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:'6px 16px',marginTop:10}}>
+            <div><span style={{color:'var(--text3)',fontSize:'0.62rem',display:'block',marginBottom:2}}>DOSE</span><span style={{color:'var(--text)',fontSize:'0.78rem'}}>{p.dose}</span></div>
+            <div><span style={{color:'var(--text3)',fontSize:'0.62rem',display:'block',marginBottom:2}}>FREQUENCY</span><span style={{color:'var(--text)',fontSize:'0.78rem'}}>{p.freq}</span></div>
+            <div><span style={{color:'var(--text3)',fontSize:'0.62rem',display:'block',marginBottom:2}}>SITE</span><span style={{color:'var(--text)',fontSize:'0.78rem'}}>{p.site}</span></div>
+          </div>
+          <div style={{marginTop:8,padding:'6px 10px',background:'var(--surface2)',borderRadius:4,fontSize:'0.68rem',color:'var(--text2)'}}>
+            {p.cycleNote}
+          </div>
+        </Card>
+      ))}
+    </div>
+    <Card style={{marginTop:16,borderLeft:'3px solid var(--red)',background:'var(--red-dim)'}}>
+      <span style={{fontWeight:700,color:'var(--red)',fontSize:'0.75rem'}}>⚠ PRP RECOVERY NOTE</span>
+      <p style={{fontSize:'0.72rem',color:'var(--text2)',marginTop:6,lineHeight:1.7}}>
+        Second round PRP both shoulders — 5/6/2026. BPC-157 and TB-500 paused. 
+        Recommended resume window: 4–6 weeks post-injection (~June 3–17, 2026). 
+        Confirm with physician before restarting. Do not resume during peak inflammatory phase.
+      </p>
+    </Card>
+  </div>
+);
+
+// ─── TAB: RETA LOG ───────────────────────────────────────────────────────────
+const RetaLog = ({newLogs, onAdd}) => {
+  const [form, setForm] = useState({date:'', dose:'', units:'', vial:'', notes:''});
+  const [showForm, setShowForm] = useState(false);
+  const allLogs = [...RETA_LOGS, ...newLogs].sort((a,b)=>a.date.localeCompare(b.date));
+  const totalDosed = allLogs.reduce((s,l)=>s+l.dose,0);
+
+  const handleAdd = () => {
+    if (!form.date || !form.dose) return;
+    onAdd({ ...form, dose: parseFloat(form.dose), units: parseInt(form.units)||0 });
+    setForm({date:'',dose:'',units:'',vial:'',notes:''});
+    setShowForm(false);
+  };
+
+  return (
+    <div>
+      <SectionHeader accent="var(--gold)">Retatrutide Log — 2026</SectionHeader>
+      <div style={{display:'flex',gap:12,marginBottom:16,flexWrap:'wrap'}}>
+        <Card style={{flex:1,minWidth:120,textAlign:'center'}}>
+          <div style={{color:'var(--text3)',fontSize:'0.62rem',marginBottom:4}}>TOTAL INJECTIONS</div>
+          <div style={{color:'var(--gold)',fontFamily:'var(--font-display)',fontSize:'1.4rem',fontWeight:700}}>{allLogs.length}</div>
+        </Card>
+        <Card style={{flex:1,minWidth:120,textAlign:'center'}}>
+          <div style={{color:'var(--text3)',fontSize:'0.62rem',marginBottom:4}}>TOTAL DOSED</div>
+          <div style={{color:'var(--gold)',fontFamily:'var(--font-display)',fontSize:'1.4rem',fontWeight:700}}>{totalDosed.toFixed(1)}mg</div>
+        </Card>
+        <Card style={{flex:1,minWidth:120,textAlign:'center'}}>
+          <div style={{color:'var(--text3)',fontSize:'0.62rem',marginBottom:4}}>CURRENT DOSE</div>
+          <div style={{color:'var(--green)',fontFamily:'var(--font-display)',fontSize:'1.4rem',fontWeight:700}}>8.0mg</div>
+        </Card>
+        <Card style={{flex:1,minWidth:120,textAlign:'center'}}>
+          <div style={{color:'var(--text3)',fontSize:'0.62rem',marginBottom:4}}>WEEKS ON</div>
+          <div style={{color:'var(--blue)',fontFamily:'var(--font-display)',fontSize:'1.4rem',fontWeight:700}}>12</div>
+        </Card>
+      </div>
+
+      <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:10}}>
+        <span style={{color:'var(--text2)',fontSize:'0.7rem'}}>Dose history — most recent first</span>
+        <button onClick={()=>setShowForm(!showForm)} style={{background:'var(--gold-dim)',border:'1px solid var(--gold2)',color:'var(--gold)',padding:'5px 12px',borderRadius:4,fontSize:'0.68rem',fontWeight:700}}>
+          {showForm ? '✕ Cancel' : '+ Log Dose'}
+        </button>
+      </div>
+
+      {showForm && (
+        <Card style={{marginBottom:12,borderColor:'var(--gold2)'}}>
+          <div style={{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:8,marginBottom:8}}>
+            <div><label style={{color:'var(--text3)',fontSize:'0.62rem',display:'block',marginBottom:3}}>DATE</label>
+              <input type="date" value={form.date} onChange={e=>setForm({...form,date:e.target.value})} style={{width:'100%',background:'var(--surface2)',border:'1px solid var(--border2)',color:'var(--text)',padding:'5px 8px',borderRadius:3,fontSize:'0.75rem'}}/></div>
+            <div><label style={{color:'var(--text3)',fontSize:'0.62rem',display:'block',marginBottom:3}}>DOSE (mg)</label>
+              <input type="number" step="0.5" value={form.dose} onChange={e=>setForm({...form,dose:e.target.value})} placeholder="8.0" style={{width:'100%',background:'var(--surface2)',border:'1px solid var(--border2)',color:'var(--text)',padding:'5px 8px',borderRadius:3,fontSize:'0.75rem'}}/></div>
+            <div><label style={{color:'var(--text3)',fontSize:'0.62rem',display:'block',marginBottom:3}}>UNITS</label>
+              <input type="number" value={form.units} onChange={e=>setForm({...form,units:e.target.value})} placeholder="28" style={{width:'100%',background:'var(--surface2)',border:'1px solid var(--border2)',color:'var(--text)',padding:'5px 8px',borderRadius:3,fontSize:'0.75rem'}}/></div>
+          </div>
+          <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginBottom:8}}>
+            <div><label style={{color:'var(--text3)',fontSize:'0.62rem',display:'block',marginBottom:3}}>VIAL</label>
+              <input type="text" value={form.vial} onChange={e=>setForm({...form,vial:e.target.value})} placeholder="V4 (28mg/ml)" style={{width:'100%',background:'var(--surface2)',border:'1px solid var(--border2)',color:'var(--text)',padding:'5px 8px',borderRadius:3,fontSize:'0.75rem'}}/></div>
+            <div><label style={{color:'var(--text3)',fontSize:'0.62rem',display:'block',marginBottom:3}}>NOTES</label>
+              <input type="text" value={form.notes} onChange={e=>setForm({...form,notes:e.target.value})} placeholder="Week 13..." style={{width:'100%',background:'var(--surface2)',border:'1px solid var(--border2)',color:'var(--text)',padding:'5px 8px',borderRadius:3,fontSize:'0.75rem'}}/></div>
+          </div>
+          <button onClick={handleAdd} style={{background:'var(--gold)',border:'none',color:'#000',padding:'6px 16px',borderRadius:4,fontSize:'0.72rem',fontWeight:700}}>Save Entry</button>
+        </Card>
+      )}
+
+      <div style={{display:'flex',flexDirection:'column',gap:4}}>
+        {[...allLogs].reverse().map((l,i) => (
+          <div key={i} style={{display:'grid',gridTemplateColumns:'100px 60px 50px auto 1fr',gap:8,alignItems:'center',padding:'7px 10px',background:'var(--surface)',border:'1px solid var(--border)',borderRadius:5,fontSize:'0.72rem'}}>
+            <span style={{color:'var(--text2)'}}>{l.date}</span>
+            <span style={{color:'var(--gold)',fontWeight:700}}>{l.dose}mg</span>
+            <span style={{color:'var(--text3)'}}>{l.units}u</span>
+            <span style={{color:'var(--text3)',fontSize:'0.65rem'}}>{l.vial}</span>
+            <span style={{color:'var(--text2)',fontSize:'0.65rem'}}>{l.notes}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+// ─── TAB: PEPTIDE LOG ────────────────────────────────────────────────────────
+const PeptideLog = ({peptide, logs, seedLogs, color, newLogs, onAdd}) => {
+  const [form, setForm] = useState({date:'',dose:'',units:'',site:'',notes:''});
+  const [showForm, setShowForm] = useState(false);
+  const allLogs = [...seedLogs, ...newLogs].sort((a,b)=>a.date.localeCompare(b.date));
+
+  const handleAdd = () => {
+    if (!form.date || !form.dose) return;
+    onAdd({...form, dose:parseFloat(form.dose), units:parseInt(form.units)||0});
+    setForm({date:'',dose:'',units:'',site:'',notes:''});
+    setShowForm(false);
+  };
+
+  return (
+    <div>
+      <SectionHeader accent={color}>{peptide} Log — 2026</SectionHeader>
+      <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:10}}>
+        <span style={{color:'var(--text2)',fontSize:'0.7rem'}}>{allLogs.length} entries · M–F protocol</span>
+        <button onClick={()=>setShowForm(!showForm)} style={{background:`color-mix(in srgb, ${color} 10%, transparent)`,border:`1px solid color-mix(in srgb, ${color} 40%, transparent)`,color,padding:'5px 12px',borderRadius:4,fontSize:'0.68rem',fontWeight:700}}>
+          {showForm ? '✕ Cancel' : '+ Log Dose'}
+        </button>
+      </div>
+      {showForm && (
+        <Card style={{marginBottom:12,borderColor:color}}>
+          <div style={{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:8,marginBottom:8}}>
+            <div><label style={{color:'var(--text3)',fontSize:'0.62rem',display:'block',marginBottom:3}}>DATE</label>
+              <input type="date" value={form.date} onChange={e=>setForm({...form,date:e.target.value})} style={{width:'100%',background:'var(--surface2)',border:'1px solid var(--border2)',color:'var(--text)',padding:'5px 8px',borderRadius:3,fontSize:'0.75rem'}}/></div>
+            <div><label style={{color:'var(--text3)',fontSize:'0.62rem',display:'block',marginBottom:3}}>DOSE (mg)</label>
+              <input type="number" step="0.1" value={form.dose} onChange={e=>setForm({...form,dose:e.target.value})} placeholder="0.5" style={{width:'100%',background:'var(--surface2)',border:'1px solid var(--border2)',color:'var(--text)',padding:'5px 8px',borderRadius:3,fontSize:'0.75rem'}}/></div>
+            <div><label style={{color:'var(--text3)',fontSize:'0.62rem',display:'block',marginBottom:3}}>UNITS</label>
+              <input type="number" value={form.units} onChange={e=>setForm({...form,units:e.target.value})} placeholder="8" style={{width:'100%',background:'var(--surface2)',border:'1px solid var(--border2)',color:'var(--text)',padding:'5px 8px',borderRadius:3,fontSize:'0.75rem'}}/></div>
+          </div>
+          <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginBottom:8}}>
+            <div><label style={{color:'var(--text3)',fontSize:'0.62rem',display:'block',marginBottom:3}}>INJECTION SITE</label>
+              <input type="text" value={form.site} onChange={e=>setForm({...form,site:e.target.value})} placeholder="Right shoulder..." style={{width:'100%',background:'var(--surface2)',border:'1px solid var(--border2)',color:'var(--text)',padding:'5px 8px',borderRadius:3,fontSize:'0.75rem'}}/></div>
+            <div><label style={{color:'var(--text3)',fontSize:'0.62rem',display:'block',marginBottom:3}}>NOTES</label>
+              <input type="text" value={form.notes} onChange={e=>setForm({...form,notes:e.target.value})} style={{width:'100%',background:'var(--surface2)',border:'1px solid var(--border2)',color:'var(--text)',padding:'5px 8px',borderRadius:3,fontSize:'0.75rem'}}/></div>
+          </div>
+          <button onClick={handleAdd} style={{background:color,border:'none',color:'#000',padding:'6px 16px',borderRadius:4,fontSize:'0.72rem',fontWeight:700}}>Save Entry</button>
+        </Card>
+      )}
+      <div style={{display:'flex',flexDirection:'column',gap:4}}>
+        {[...allLogs].reverse().map((l,i) => (
+          <div key={i} style={{display:'grid',gridTemplateColumns:'100px 60px 50px auto 1fr',gap:8,alignItems:'center',padding:'7px 10px',background:'var(--surface)',border:'1px solid var(--border)',borderRadius:5,fontSize:'0.72rem',borderLeft:`2px solid color-mix(in srgb, ${color} 50%, transparent)`}}>
+            <span style={{color:'var(--text2)'}}>{l.date}</span>
+            <span style={{color,fontWeight:700}}>{l.dose}mg</span>
+            <span style={{color:'var(--text3)'}}>{l.units}u</span>
+            <span style={{color:'var(--text3)',fontSize:'0.65rem'}}>{l.site||''}</span>
+            <span style={{color:'var(--text2)',fontSize:'0.65rem'}}>{l.notes}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+// ─── TAB: HISTORY ────────────────────────────────────────────────────────────
+const History = () => (
+  <div>
+    <SectionHeader>Full Treatment History</SectionHeader>
+    {[...HISTORY_PERIODS].reverse().map(period => (
+      <Card key={period.id} style={{marginBottom:12,borderLeft:`3px solid color-mix(in srgb, ${period.color} 60%, transparent)`}}>
+        <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:12}}>
+          <span style={{fontFamily:'var(--font-display)',fontWeight:700,fontSize:'0.95rem',color:period.color}}>{period.label}</span>
+          <span style={{color:'var(--text3)',fontSize:'0.68rem'}}>{period.dateRange}</span>
+        </div>
+        {period.peptides.map(p => (
+          <div key={p.name} style={{marginBottom:8,padding:'8px 10px',background:'var(--surface2)',borderRadius:5}}>
+            <div style={{display:'flex',justifyContent:'space-between',marginBottom:5,flexWrap:'wrap',gap:4}}>
+              <span style={{fontWeight:700,color:'var(--text)',fontSize:'0.8rem'}}>{p.name}</span>
+              <span style={{color:'var(--text3)',fontSize:'0.68rem'}}>{p.source} · {p.vials}</span>
+            </div>
+            <div style={{display:'flex',gap:16,marginBottom:5,flexWrap:'wrap'}}>
+              <span style={{color:'var(--text2)',fontSize:'0.7rem'}}><span style={{color:'var(--text3)'}}>Dose: </span>{p.dose}</span>
+              <span style={{color:'var(--text2)',fontSize:'0.7rem'}}><span style={{color:'var(--text3)'}}>Freq: </span>{p.freq}</span>
+              <span style={{color:'var(--text2)',fontSize:'0.7rem'}}><span style={{color:'var(--text3)'}}>Units: </span>{p.units}</span>
+            </div>
+            {p.notes && <div style={{fontSize:'0.68rem',color:'var(--text3)',lineHeight:1.6,whiteSpace:'pre-line'}}>{p.notes}</div>}
+          </div>
+        ))}
+      </Card>
+    ))}
+    <Card style={{borderLeft:'3px solid var(--gold)'}}>
+      <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:12}}>
+        <span style={{fontFamily:'var(--font-display)',fontWeight:700,fontSize:'0.95rem',color:'var(--gold)'}}>2026 Protocol — Active</span>
+        <span style={{color:'var(--text3)',fontSize:'0.68rem'}}>Mar 5, 2026 – Present</span>
+      </div>
+      {[
+        {name:'Retatrutide',src:'EZPeptides',vial:'12–24mg vials · tested avg used for calc',dose:'2mg→8mg escalation',freq:'Weekly',notes:'V1: 14mg/ml · V2–V3: 28mg/ml · Currently 8mg/wk · 12 weeks in'},
+        {name:'BPC-157',src:'EZPeptides',vial:'10mg · tested 12.5mg avg · 12mg/2ml recon',dose:'0.5–1mg',freq:'M–F',notes:'3/19–4/29 · Multiple sites: R shoulder, both shoulders, L hip, abdomen · ⏸ Paused 4/29 for PRP'},
+        {name:'TB-500',src:'EZPeptides',vial:'10mg · tested 11mg avg · 11mg/1ml recon',dose:'1.5mg',freq:'Mon + Thu',notes:'3/19–4/28 · ⏸ Paused 4/28 for PRP'},
+        {name:'MOTS-c',src:'TBD',vial:'10mg vial — NOT YET USED',dose:'TBD',freq:'TBD',notes:'Pending start'},
+      ].map(p => (
+        <div key={p.name} style={{marginBottom:8,padding:'8px 10px',background:'var(--surface2)',borderRadius:5}}>
+          <div style={{display:'flex',justifyContent:'space-between',marginBottom:5,flexWrap:'wrap',gap:4}}>
+            <span style={{fontWeight:700,color:'var(--text)',fontSize:'0.8rem'}}>{p.name}</span>
+            <span style={{color:'var(--text3)',fontSize:'0.68rem'}}>{p.src} · {p.vial}</span>
+          </div>
+          <div style={{display:'flex',gap:16,marginBottom:5,flexWrap:'wrap'}}>
+            <span style={{color:'var(--text2)',fontSize:'0.7rem'}}><span style={{color:'var(--text3)'}}>Dose: </span>{p.dose}</span>
+            <span style={{color:'var(--text2)',fontSize:'0.7rem'}}><span style={{color:'var(--text3)'}}>Freq: </span>{p.freq}</span>
+          </div>
+          <div style={{fontSize:'0.68rem',color:'var(--text3)',lineHeight:1.6}}>{p.notes}</div>
+        </div>
+      ))}
+    </Card>
+  </div>
+);
+
+// ─── TAB: VIAL CALC ──────────────────────────────────────────────────────────
+const VialCalc = () => {
+  const [mg, setMg] = useState('');
+  const [ml, setMl] = useState('');
+  const [dose, setDose] = useState('');
+  const [result, setResult] = useState(null);
+
+  const calc = () => {
+    const mgv = parseFloat(mg), mlv = parseFloat(ml), dosev = parseFloat(dose);
+    if (!mgv || !mlv || !dosev) return;
+    const conc = mgv / mlv;
+    const mcgPerUnit = (conc * 1000) / 100;
+    const unitsPerDose = (dosev / conc) * 1000 / 10;
+    const doses = mgv / dosev;
+    setResult({ conc: conc.toFixed(2), units: unitsPerDose.toFixed(1), doses: Math.floor(doses), mcgPerUnit: mcgPerUnit.toFixed(1) });
+  };
+
+  return (
+    <div>
+      <SectionHeader accent="var(--blue)">Vial Reconstitution Calculator</SectionHeader>
+      <Card style={{marginBottom:16}}>
+        <div style={{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:10,marginBottom:12}}>
+          <div>
+            <label style={{color:'var(--text3)',fontSize:'0.62rem',display:'block',marginBottom:4}}>VIAL CONTENT (mg)</label>
+            <input type="number" value={mg} onChange={e=>setMg(e.target.value)} placeholder="e.g. 28" style={{width:'100%',background:'var(--surface2)',border:'1px solid var(--border2)',color:'var(--text)',padding:'7px 10px',borderRadius:4,fontSize:'0.85rem'}}/>
+          </div>
+          <div>
+            <label style={{color:'var(--text3)',fontSize:'0.62rem',display:'block',marginBottom:4}}>BAC WATER (ml)</label>
+            <input type="number" value={ml} onChange={e=>setMl(e.target.value)} placeholder="e.g. 1" style={{width:'100%',background:'var(--surface2)',border:'1px solid var(--border2)',color:'var(--text)',padding:'7px 10px',borderRadius:4,fontSize:'0.85rem'}}/>
+          </div>
+          <div>
+            <label style={{color:'var(--text3)',fontSize:'0.62rem',display:'block',marginBottom:4}}>DOSE PER INJECTION (mg)</label>
+            <input type="number" value={dose} onChange={e=>setDose(e.target.value)} placeholder="e.g. 8" style={{width:'100%',background:'var(--surface2)',border:'1px solid var(--border2)',color:'var(--text)',padding:'7px 10px',borderRadius:4,fontSize:'0.85rem'}}/>
+          </div>
+        </div>
+        <button onClick={calc} style={{background:'var(--blue)',border:'none',color:'#fff',padding:'8px 20px',borderRadius:4,fontSize:'0.75rem',fontWeight:700}}>Calculate</button>
+        {result && (
+          <div style={{display:'grid',gridTemplateColumns:'1fr 1fr 1fr 1fr',gap:8,marginTop:14}}>
+            {[
+              {label:'CONCENTRATION',val:`${result.conc} mg/ml`,c:'var(--blue)'},
+              {label:'UNITS PER DOSE',val:`${result.units} units`,c:'var(--gold)'},
+              {label:'mcg PER UNIT',val:`${result.mcgPerUnit} mcg/u`,c:'var(--purple)'},
+              {label:'DOSES IN VIAL',val:`${result.doses} doses`,c:'var(--green)'},
+            ].map(r=>(
+              <div key={r.label} style={{background:'var(--surface2)',borderRadius:5,padding:'10px',textAlign:'center'}}>
+                <div style={{color:'var(--text3)',fontSize:'0.58rem',marginBottom:4}}>{r.label}</div>
+                <div style={{color:r.c,fontFamily:'var(--font-display)',fontWeight:700,fontSize:'1rem'}}>{r.val}</div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+      <SectionHeader accent="var(--gold)">Current Vials on Hand</SectionHeader>
+      {[
+        {name:'Retatrutide', mg:'28', ml:'1', conc:'28mg/ml', status:'Active — 28 units/dose', color:'var(--gold)'},
+        {name:'BPC-157', mg:'12', ml:'2', conc:'6mg/ml', status:'⏸ Paused — PRP recovery', color:'var(--orange)'},
+        {name:'TB-500', mg:'11', ml:'1', conc:'11mg/ml', status:'⏸ Paused — PRP recovery', color:'var(--orange)'},
+        {name:'MOTS-c', mg:'10', ml:'—', conc:'Not reconstituted', status:'Pending start', color:'var(--text3)'},
+      ].map(v => (
+        <div key={v.name} style={{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'9px 12px',background:'var(--surface)',border:'1px solid var(--border)',borderRadius:6,marginBottom:6,flexWrap:'wrap',gap:8}}>
+          <span style={{fontWeight:700,color:v.color,fontSize:'0.8rem'}}>{v.name}</span>
+          <span style={{color:'var(--text3)',fontSize:'0.7rem'}}>{v.mg}mg / {v.ml}ml = {v.conc}</span>
+          <span style={{color:'var(--text2)',fontSize:'0.7rem'}}>{v.status}</span>
+        </div>
+      ))}
+    </div>
+  );
+};
+
+// ─── MAIN APP ────────────────────────────────────────────────────────────────
+const TABS = ['Protocol','Reta Log','BPC Log','TB-500 Log','History','Vial Calc'];
+
+function App() {
+  const [tab, setTab] = useState(0);
+  const [retaNew, setRetaNew] = useState([]);
+  const [bpcNew, setBpcNew] = useState([]);
+  const [tbNew, setTbNew] = useState([]);
+
+  // Persist new log entries via storage API
+  useEffect(() => {
+    const load = async () => {
+      try {
+        const r = await window.storage.get('peptide-tracker-logs');
+        if (r) { const d = JSON.parse(r.value); setRetaNew(d.reta||[]); setBpcNew(d.bpc||[]); setTbNew(d.tb||[]); }
+      } catch(e) {}
+    };
+    if (window.storage) load();
+  }, []);
+
+  const save = async (reta, bpc, tb) => {
+    if (!window.storage) return;
+    try { await window.storage.set('peptide-tracker-logs', JSON.stringify({reta,bpc,tb})); } catch(e) {}
+  };
+
+  const addReta = (entry) => { const n=[...retaNew,entry]; setRetaNew(n); save(n,bpcNew,tbNew); };
+  const addBpc  = (entry) => { const n=[...bpcNew,entry]; setBpcNew(n); save(retaNew,n,tbNew); };
+  const addTb   = (entry) => { const n=[...tbNew,entry]; setTbNew(n); save(retaNew,bpcNew,n); };
+
+  const TAB_ACCENTS = ['var(--green)','var(--gold)','var(--orange)','var(--gold)','var(--purple)','var(--blue)'];
+
+  return (
+    <div style={{minHeight:'100vh',background:'var(--bg)'}}>
+      {/* Header */}
+      <div style={{background:'var(--surface)',borderBottom:'1px solid var(--border)',padding:'14px 20px',display:'flex',alignItems:'center',justifyContent:'space-between',flexWrap:'wrap',gap:8}}>
+        <div>
+          <div style={{fontFamily:'var(--font-display)',fontWeight:800,fontSize:'1.1rem',color:'var(--gold)',letterSpacing:'0.04em'}}>PEPTIDE TRACKER</div>
+          <div style={{fontSize:'0.62rem',color:'var(--text3)',letterSpacing:'0.1em',marginTop:2}}>DAVID LOWERY · FULL HISTORY + LOG</div>
+        </div>
+        <div style={{display:'flex',gap:8,alignItems:'center'}}>
+          <Badge color="var(--green)" small>Reta 8mg ACTIVE</Badge>
+          <Badge color="var(--orange)" small>BPC/TB PAUSED</Badge>
+          <Badge color="var(--text3)" small>PRP 5/6/26</Badge>
+        </div>
+      </div>
+
+      {/* Tabs */}
+      <div style={{background:'var(--surface)',borderBottom:'1px solid var(--border)',padding:'0 20px',display:'flex',gap:0,overflowX:'auto'}}>
+        {TABS.map((t,i) => (
+          <button key={t} onClick={()=>setTab(i)} style={{
+            padding:'10px 14px',border:'none',background:'transparent',
+            color: tab===i ? TAB_ACCENTS[i] : 'var(--text3)',
+            fontSize:'0.68rem',fontWeight:tab===i?700:400,letterSpacing:'0.06em',
+            borderBottom: tab===i ? `2px solid ${TAB_ACCENTS[i]}` : '2px solid transparent',
+            textTransform:'uppercase',transition:'all 0.15s',whiteSpace:'nowrap'
+          }}>{t}</button>
+        ))}
+      </div>
+
+      {/* Content */}
+      <div style={{padding:'20px',maxWidth:860,margin:'0 auto'}}>
+        {tab===0 && <CurrentProtocol/>}
+        {tab===1 && <RetaLog newLogs={retaNew} onAdd={addReta}/>}
+        {tab===2 && <PeptideLog peptide="BPC-157" color="var(--orange)" seedLogs={BPC_LOGS} newLogs={bpcNew} onAdd={addBpc}/>}
+        {tab===3 && <PeptideLog peptide="TB-500" color="var(--gold)" seedLogs={TB_LOGS} newLogs={tbNew} onAdd={addTb}/>}
+        {tab===4 && <History/>}
+        {tab===5 && <VialCalc/>}
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+</script>
+<script>
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js')
+      .then(r => console.log('SW registered'))
+      .catch(e => console.log('SW failed', e));
+  });
+}
+</script>
+</body>
+</html>
