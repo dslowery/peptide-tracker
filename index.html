@@ -46,103 +46,15 @@ input,select,textarea{font-family:var(--font-mono)}
 const { useState, useEffect, useRef } = React;
 
 // ─── SEED DATA ───────────────────────────────────────────────────────────────
-const HISTORY_PERIODS = [
-  {
-    id: 'transcend_2024',
-    label: 'Transcend Clinic',
-    dateRange: 'Mar 2024 – ~Jul 2024',
-    color: 'var(--purple)',
-    dim: 'var(--purple-dim)',
-    peptides: [
-      { name: 'BPC-157', source: 'Transcend', vials: '4 × 15mg/7.5ml', dose: '500mcg/day', freq: 'Daily', units: '25 units', notes: '4 vials total' },
-      { name: 'TB-500', source: 'Transcend', vials: '4 × 15mg/7ml', dose: '~1.5–1.75mg', freq: '2×/week', units: 'est.', notes: 'Approximately 4 months' },
-      { name: 'Tirzepatide', source: 'Transcend', vials: '2 × 2ml (20mg/ml)', dose: 'See notes', freq: 'Weekly', units: 'see notes', notes: 'Mo1: 2.5mg (12.5u) · Mo2–3: 5mg (25u) · Mo4: 7.5mg (37.5u)' },
-    ]
-  },
-  {
-    id: 'aug_2025',
-    label: 'BPC/TB Blend Stack',
-    dateRange: 'Aug 26, 2025',
-    color: 'var(--teal)',
-    dim: 'var(--teal-dim)',
-    peptides: [
-      { name: 'BPC-157 / TB-500 Blend', source: 'Unknown', vials: '10/10mg blend / 3ml vial', dose: '1mg ea (actual)', freq: 'M–F', units: '30 units', notes: '⚠ Calculation error — intended 500mcg each, actually dosed 1000mcg each. 30 units drawn.' },
-    ]
-  },
-  {
-    id: 'sep_2025',
-    label: 'Sept 2025 Protocol',
-    dateRange: 'Sep 13 – ~Oct 3, 2025',
-    color: 'var(--blue)',
-    dim: 'var(--blue-dim)',
-    peptides: [
-      { name: 'Retatrutide', source: 'Unknown', vials: '12mg/3ml (4mg/ml)', dose: 'variable', freq: 'Weekly', units: 'variable', notes: '9/13: 1mg (25u) · 9/17: 500mcg (13u) · 9/20: 3mg (75u) · 9/27: 4mg (100u) · 10/3: 3.5mg (87u)' },
-      { name: 'GHK-Cu / BPC-157 / TB-500 Blend', source: 'Unknown', vials: '50/10/10mg blend / 3ml', dose: '2.5/0.5/0.5mg', freq: 'Daily', units: '15 units', notes: '9/13: ⚠ Accidental triple dose 7.5/1.5/1.5mg (45u) — waited 3 days\n9/16: Stomach · 9/17–19: Right knee · 9/22–23: Right shoulder · 9/24: Both thighs · 9/25: Left shoulder · 9/27: Right shoulder' },
-    ]
-  },
-];
+const HISTORY_PERIODS = [];
 
-const RETA_LOGS = [
-  { date:'2026-03-05', dose:2.0, units:15, vial:'V1 (14mg/ml)', notes:'Week 1 start' },
-  { date:'2026-03-12', dose:3.5, units:25, vial:'V1', notes:'Week 2' },
-  { date:'2026-03-19', dose:3.5, units:25, vial:'V1', notes:'Week 3' },
-  { date:'2026-03-26', dose:2.0, units:15, vial:'V1', notes:'Week 4a' },
-  { date:'2026-03-30', dose:1.5, units:11, vial:'V1', notes:'Week 4b' },
-  { date:'2026-04-02', dose:3.5, units:25, vial:'V1', notes:'Week 5' },
-  { date:'2026-04-09', dose:3.5, units:25, vial:'V1', notes:'Week 6' },
-  { date:'2026-04-16', dose:5.0, units:36, vial:'V1', notes:'Week 7' },
-  { date:'2026-04-23', dose:6.5, units:23, vial:'V2 (28mg/ml)', notes:'Week 8 — new 24mg vial, COA 28mg' },
-  { date:'2026-04-30', dose:4.0, units:14, vial:'V2', notes:'Week 9a — split dose plan' },
-  { date:'2026-05-01', dose:4.0, units:14, vial:'V2', notes:'Week 9b — proceeded with second 4mg' },
-  { date:'2026-05-07', dose:8.0, units:28, vial:'V3 (28mg/ml)', notes:'Week 10 — new 24mg vial, COA 28.14mg' },
-  { date:'2026-05-14', dose:8.0, units:28, vial:'V3+V4', notes:'Week 11 — 15mg from prev vial, 13mg from new' },
-  { date:'2026-05-22', dose:8.0, units:28, vial:'V4', notes:'Week 12 — current dose' },
-];
+const RETA_LOGS = [];
 
-const BPC_LOGS = [
-  { date:'2026-03-19', dose:0.5, units:8, site:'Right shoulder', notes:'Start · 12mg/2ml recon' },
-  { date:'2026-03-20', dose:0.5, units:8, site:'Right shoulder', notes:'' },
-  { date:'2026-03-21', dose:0.5, units:8, site:'Right shoulder', notes:'' },
-  { date:'2026-03-24', dose:0.5, units:8, site:'Right shoulder', notes:'' },
-  { date:'2026-03-25', dose:0.5, units:8, site:'Right shoulder', notes:'' },
-  { date:'2026-03-26', dose:0.5, units:8, site:'Right shoulder', notes:'' },
-  { date:'2026-03-27', dose:0.5, units:8, site:'Right shoulder', notes:'' },
-  { date:'2026-03-28', dose:0.5, units:8, site:'Right shoulder', notes:'' },
-  { date:'2026-03-31', dose:0.5, units:8, site:'Right shoulder', notes:'Through 4/2' },
-  { date:'2026-04-03', dose:1.0, units:17, site:'Both shoulders', notes:'Bilateral day' },
-  { date:'2026-04-06', dose:0.5, units:8, site:'Right shoulder', notes:'Through 4/8' },
-  { date:'2026-04-09', dose:1.0, units:16, site:'Right shoulder + left hip', notes:'Bilateral' },
-  { date:'2026-04-10', dose:0.5, units:8, site:'Abdomen', notes:'Through 4/17 — moved to abdomen' },
-  { date:'2026-04-20', dose:0.3, units:5, site:'Abdomen', notes:'Last of pen' },
-  { date:'2026-04-21', dose:0.5, units:8, site:'Left hip', notes:'Through 4/29 — moved to left hip' },
-  { date:'2026-04-29', dose:0.5, units:8, site:'Left hip', notes:'⏸ PAUSED — PRP treatment 5/6' },
-];
+const BPC_LOGS = [];
 
-const TB_LOGS = [
-  { date:'2026-03-19', dose:1.5, units:15, notes:'11mg/ml recon · Mon' },
-  { date:'2026-03-21', dose:1.5, units:15, notes:'Thu' },
-  { date:'2026-03-24', dose:1.5, units:15, notes:'Mon' },
-  { date:'2026-03-27', dose:1.5, units:15, notes:'Thu' },
-  { date:'2026-03-31', dose:1.5, units:15, notes:'Mon' },
-  { date:'2026-04-03', dose:1.5, units:15, notes:'Thu' },
-  { date:'2026-04-07', dose:1.5, units:15, notes:'Mon' },
-  { date:'2026-04-10', dose:1.5, units:15, notes:'Thu' },
-  { date:'2026-04-14', dose:1.5, units:15, notes:'Mon' },
-  { date:'2026-04-17', dose:1.5, units:15, notes:'Thu' },
-  { date:'2026-04-21', dose:1.5, units:15, notes:'Mon' },
-  { date:'2026-04-24', dose:1.5, units:15, notes:'Thu' },
-  { date:'2026-04-28', dose:1.5, units:15, notes:'⏸ PAUSED — PRP treatment 5/6' },
-];
+const TB_LOGS = [];
 
-const CURRENT_PROTOCOL = [
-  { name:'Retatrutide', color:'var(--gold)', status:'active', dose:'8mg', freq:'Weekly · bedtime', site:'SubQ abdomen', vialInfo:'24mg vial · COA 28mg · 28mg/ml recon', cycleNote:'Hold 8mg ~2mo then titrate down', paused:false },
-  { name:'BPC-157', color:'var(--orange)', status:'paused', dose:'500mcg', freq:'M–F · post-WO or midday', site:'Near target tissue', vialInfo:'10mg vial · 12mg/2ml recon · 6mg/ml', cycleNote:'⏸ Paused for PRP recovery — resume ~4–6wks post 5/6', paused:true },
-  { name:'TB-500', color:'var(--gold)', status:'paused', dose:'1.5mg', freq:'Mon + Thu', site:'SubQ anywhere', vialInfo:'10mg vial · 11mg/1ml recon · 11mg/ml', cycleNote:'⏸ Paused for PRP recovery — resume ~4–6wks post 5/6', paused:true },
-  { name:'CJC-1295 no DAC + Ipamorelin', color:'var(--purple)', status:'planned', dose:'200mcg each', freq:'2×/day wake+bed · M–F only', site:'SubQ abdomen', vialInfo:'Combined vial 5mg/5mg per 10mg', cycleNote:'Not yet started — 12wk on / 4–6wk off when active', paused:false },
-  { name:'MOTS-c', color:'var(--green)', status:'planned', dose:'5mg', freq:'Mon + Wed pre-WO', site:'SubQ', vialInfo:'10mg vial — not yet used', cycleNote:'Not yet started — 8–12wk on / 4wk off when active', paused:false },
-  { name:'GHK-Cu', color:'var(--teal)', status:'planned', dose:'1mg', freq:'M–F with BPC syringe', site:'SubQ near BPC site', vialInfo:'TBD', cycleNote:'Not yet started', paused:false },
-  { name:'KPV', color:'var(--blue)', status:'planned', dose:'200mcg', freq:'M–F with BPC syringe', site:'SubQ near BPC site', vialInfo:'TBD', cycleNote:'Not yet started', paused:false },
-];
+const CURRENT_PROTOCOL = [];
 
 const STATUS_COLORS = { active:'var(--green)', paused:'var(--orange)', planned:'var(--text3)' };
 const STATUS_LABELS = { active:'ACTIVE', paused:'PAUSED', planned:'PLANNED' };
@@ -196,15 +108,10 @@ const CurrentProtocol = () => (
           </div>
         </Card>
       ))}
+      {CURRENT_PROTOCOL.length === 0 && (
+        <Card style={{textAlign:'center',color:'var(--text3)',fontSize:'0.75rem'}}>No protocol entries yet.</Card>
+      )}
     </div>
-    <Card style={{marginTop:16,borderLeft:'3px solid var(--red)',background:'var(--red-dim)'}}>
-      <span style={{fontWeight:700,color:'var(--red)',fontSize:'0.75rem'}}>⚠ PRP RECOVERY NOTE</span>
-      <p style={{fontSize:'0.72rem',color:'var(--text2)',marginTop:6,lineHeight:1.7}}>
-        Second round PRP both shoulders — 5/6/2026. BPC-157 and TB-500 paused. 
-        Recommended resume window: 4–6 weeks post-injection (~June 3–17, 2026). 
-        Confirm with physician before restarting. Do not resume during peak inflammatory phase.
-      </p>
-    </Card>
   </div>
 );
 
@@ -236,11 +143,11 @@ const RetaLog = ({newLogs, onAdd}) => {
         </Card>
         <Card style={{flex:1,minWidth:120,textAlign:'center'}}>
           <div style={{color:'var(--text3)',fontSize:'0.62rem',marginBottom:4}}>CURRENT DOSE</div>
-          <div style={{color:'var(--green)',fontFamily:'var(--font-display)',fontSize:'1.4rem',fontWeight:700}}>8.0mg</div>
+          <div style={{color:'var(--green)',fontFamily:'var(--font-display)',fontSize:'1.4rem',fontWeight:700}}>{allLogs.length ? allLogs[allLogs.length-1].dose+'mg' : '—'}</div>
         </Card>
         <Card style={{flex:1,minWidth:120,textAlign:'center'}}>
           <div style={{color:'var(--text3)',fontSize:'0.62rem',marginBottom:4}}>WEEKS ON</div>
-          <div style={{color:'var(--blue)',fontFamily:'var(--font-display)',fontSize:'1.4rem',fontWeight:700}}>12</div>
+          <div style={{color:'var(--blue)',fontFamily:'var(--font-display)',fontSize:'1.4rem',fontWeight:700}}>{allLogs.length}</div>
         </Card>
       </div>
 
@@ -368,30 +275,9 @@ const History = () => (
         ))}
       </Card>
     ))}
-    <Card style={{borderLeft:'3px solid var(--gold)'}}>
-      <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:12}}>
-        <span style={{fontFamily:'var(--font-display)',fontWeight:700,fontSize:'0.95rem',color:'var(--gold)'}}>2026 Protocol — Active</span>
-        <span style={{color:'var(--text3)',fontSize:'0.68rem'}}>Mar 5, 2026 – Present</span>
-      </div>
-      {[
-        {name:'Retatrutide',src:'EZPeptides',vial:'12–24mg vials · tested avg used for calc',dose:'2mg→8mg escalation',freq:'Weekly',notes:'V1: 14mg/ml · V2–V3: 28mg/ml · Currently 8mg/wk · 12 weeks in'},
-        {name:'BPC-157',src:'EZPeptides',vial:'10mg · tested 12.5mg avg · 12mg/2ml recon',dose:'0.5–1mg',freq:'M–F',notes:'3/19–4/29 · Multiple sites: R shoulder, both shoulders, L hip, abdomen · ⏸ Paused 4/29 for PRP'},
-        {name:'TB-500',src:'EZPeptides',vial:'10mg · tested 11mg avg · 11mg/1ml recon',dose:'1.5mg',freq:'Mon + Thu',notes:'3/19–4/28 · ⏸ Paused 4/28 for PRP'},
-        {name:'MOTS-c',src:'TBD',vial:'10mg vial — NOT YET USED',dose:'TBD',freq:'TBD',notes:'Pending start'},
-      ].map(p => (
-        <div key={p.name} style={{marginBottom:8,padding:'8px 10px',background:'var(--surface2)',borderRadius:5}}>
-          <div style={{display:'flex',justifyContent:'space-between',marginBottom:5,flexWrap:'wrap',gap:4}}>
-            <span style={{fontWeight:700,color:'var(--text)',fontSize:'0.8rem'}}>{p.name}</span>
-            <span style={{color:'var(--text3)',fontSize:'0.68rem'}}>{p.src} · {p.vial}</span>
-          </div>
-          <div style={{display:'flex',gap:16,marginBottom:5,flexWrap:'wrap'}}>
-            <span style={{color:'var(--text2)',fontSize:'0.7rem'}}><span style={{color:'var(--text3)'}}>Dose: </span>{p.dose}</span>
-            <span style={{color:'var(--text2)',fontSize:'0.7rem'}}><span style={{color:'var(--text3)'}}>Freq: </span>{p.freq}</span>
-          </div>
-          <div style={{fontSize:'0.68rem',color:'var(--text3)',lineHeight:1.6}}>{p.notes}</div>
-        </div>
-      ))}
-    </Card>
+    {HISTORY_PERIODS.length === 0 && (
+      <Card style={{textAlign:'center',color:'var(--text3)',fontSize:'0.75rem'}}>No history entries yet.</Card>
+    )}
   </div>
 );
 
@@ -448,18 +334,7 @@ const VialCalc = () => {
         )}
       </Card>
       <SectionHeader accent="var(--gold)">Current Vials on Hand</SectionHeader>
-      {[
-        {name:'Retatrutide', mg:'28', ml:'1', conc:'28mg/ml', status:'Active — 28 units/dose', color:'var(--gold)'},
-        {name:'BPC-157', mg:'12', ml:'2', conc:'6mg/ml', status:'⏸ Paused — PRP recovery', color:'var(--orange)'},
-        {name:'TB-500', mg:'11', ml:'1', conc:'11mg/ml', status:'⏸ Paused — PRP recovery', color:'var(--orange)'},
-        {name:'MOTS-c', mg:'10', ml:'—', conc:'Not reconstituted', status:'Pending start', color:'var(--text3)'},
-      ].map(v => (
-        <div key={v.name} style={{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'9px 12px',background:'var(--surface)',border:'1px solid var(--border)',borderRadius:6,marginBottom:6,flexWrap:'wrap',gap:8}}>
-          <span style={{fontWeight:700,color:v.color,fontSize:'0.8rem'}}>{v.name}</span>
-          <span style={{color:'var(--text3)',fontSize:'0.7rem'}}>{v.mg}mg / {v.ml}ml = {v.conc}</span>
-          <span style={{color:'var(--text2)',fontSize:'0.7rem'}}>{v.status}</span>
-        </div>
-      ))}
+      <Card style={{textAlign:'center',color:'var(--text3)',fontSize:'0.75rem'}}>No vials logged yet.</Card>
     </div>
   );
 };
@@ -473,20 +348,16 @@ function App() {
   const [bpcNew, setBpcNew] = useState([]);
   const [tbNew, setTbNew] = useState([]);
 
-  // Persist new log entries via storage API
+  // Persist new log entries to localStorage (device-local, survives refresh/reopen)
   useEffect(() => {
-    const load = async () => {
-      try {
-        const r = await window.storage.get('peptide-tracker-logs');
-        if (r) { const d = JSON.parse(r.value); setRetaNew(d.reta||[]); setBpcNew(d.bpc||[]); setTbNew(d.tb||[]); }
-      } catch(e) {}
-    };
-    if (window.storage) load();
+    try {
+      const raw = localStorage.getItem('peptide-tracker-logs');
+      if (raw) { const d = JSON.parse(raw); setRetaNew(d.reta||[]); setBpcNew(d.bpc||[]); setTbNew(d.tb||[]); }
+    } catch(e) {}
   }, []);
 
-  const save = async (reta, bpc, tb) => {
-    if (!window.storage) return;
-    try { await window.storage.set('peptide-tracker-logs', JSON.stringify({reta,bpc,tb})); } catch(e) {}
+  const save = (reta, bpc, tb) => {
+    try { localStorage.setItem('peptide-tracker-logs', JSON.stringify({reta,bpc,tb})); } catch(e) {}
   };
 
   const addReta = (entry) => { const n=[...retaNew,entry]; setRetaNew(n); save(n,bpcNew,tbNew); };
@@ -501,12 +372,10 @@ function App() {
       <div style={{background:'var(--surface)',borderBottom:'1px solid var(--border)',padding:'14px 20px',display:'flex',alignItems:'center',justifyContent:'space-between',flexWrap:'wrap',gap:8}}>
         <div>
           <div style={{fontFamily:'var(--font-display)',fontWeight:800,fontSize:'1.1rem',color:'var(--gold)',letterSpacing:'0.04em'}}>PEPTIDE TRACKER</div>
-          <div style={{fontSize:'0.62rem',color:'var(--text3)',letterSpacing:'0.1em',marginTop:2}}>DAVID LOWERY · FULL HISTORY + LOG</div>
+          <div style={{fontSize:'0.62rem',color:'var(--text3)',letterSpacing:'0.1em',marginTop:2}}>PERSONAL LOG · FULL HISTORY</div>
         </div>
         <div style={{display:'flex',gap:8,alignItems:'center'}}>
-          <Badge color="var(--green)" small>Reta 8mg ACTIVE</Badge>
-          <Badge color="var(--orange)" small>BPC/TB PAUSED</Badge>
-          <Badge color="var(--text3)" small>PRP 5/6/26</Badge>
+          <Badge color="var(--text3)" small>No data loaded</Badge>
         </div>
       </div>
 
