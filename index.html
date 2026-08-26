@@ -61,10 +61,46 @@ const COLOR_OPTIONS = [
   {name:'Red', value:'var(--red)'},
 ];
 
-const genId = () => (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : ('p_' + Date.now() + '_' + Math.random().toString(36).slice(2,8));
+const genId = () => (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : ('id_' + Date.now() + '_' + Math.random().toString(36).slice(2,8));
 
-const EMPTY_PEPTIDE_FORM = {name:'', status:'active', dose:'', freq:'', site:'', vialInfo:'', cycleNote:'', color:'var(--gold)'};
-const EMPTY_LOG_FORM = {date:'', dose:'', units:'', detail:'', notes:''};
+const EMPTY_PEPTIDE_FORM = {name:'', status:'active', doseValue:'', doseUnit:'mg', freq:'', site:'', vialInfo:'', cycleNote:'', color:'var(--gold)'};
+const EMPTY_LOG_FORM = {date:'', dose:'', units:'', vialId:'', site:'', notes:''};
+const EMPTY_VIAL_FORM = {
+  vendor:'', purchaseDate:'', price:'',
+  vialContentMg:'', reconVolumeMl:'',
+  lab:'', batchNumber:'', purity:'', coaDate:'', coaLink:'',
+  bacOpenDate:'', disposalDate:'', notes:''
+};
+
+const CLAUDE_COA_PROMPT = `Read this Certificate of Analysis (COA) and reply with exactly these lines and nothing else:
+Lab: <testing lab name>
+Batch: <batch or lot number>
+Purity: <tested purity, as a number followed by %>
+COA Date: <date of test/report, YYYY-MM-DD>`;
+
+const parseClaudePaste = (text) => {
+  const out = {};
+  try {
+    const j = JSON.parse(text);
+    if (j.lab) out.lab = j.lab;
+    if (j.batch) out.batchNumber = j.batch;
+    if (j.purity) out.purity = String(j.purity).replace('%','').trim();
+    if (j.coaDate) out.coaDate = j.coaDate;
+    return out;
+  } catch(e) {}
+  const lines = text.split('\n');
+  for (const line of lines) {
+    const m = line.match(/^\s*([\w /]+?)\s*:\s*(.+?)\s*$/);
+    if (!m) continue;
+    const key = m[1].toLowerCase();
+    const val = m[2];
+    if (key.includes('lab')) out.lab = val;
+    else if (key.includes('batch') || key.includes('lot')) out.batchNumber = val;
+    else if (key.includes('purity')) out.purity = val.replace('%','').trim();
+    else if (key.includes('coa') || key.includes('date')) out.coaDate = val;
+  }
+  return out;
+};
 
 // ─── SHARED STYLES ───────────────────────────────────────────────────────────
 const labelStyle = {color:'var(--text3)',fontSize:'0.62rem',display:'block',marginBottom:3,letterSpacing:'0.04em'};
@@ -158,12 +194,21 @@ const PeptideEditForm = ({form, setForm, onSave, onCancel, isNew}) => (
       </div>
     </div>
     <div style={{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:8,marginBottom:8}}>
-      <div><label style={labelStyle}>DOSE</label><input type="text" value={form.dose} onChange={e=>setForm({...form,dose:e.target.value})} placeholder="e.g. 8mg" style={inputStyle}/></div>
+      <div>
+        <label style={labelStyle}>DOSE</label>
+        <div style={{display:'flex',gap:6}}>
+          <input type="number" step="0.01" value={form.doseValue} onChange={e=>setForm({...form,doseValue:e.target.value})} placeholder="e.g. 8" style={{...inputStyle,flex:2}}/>
+          <select value={form.doseUnit} onChange={e=>setForm({...form,doseUnit:e.target.value})} style={{...inputStyle,flex:1}}>
+            <option value="mg">mg</option>
+            <option value="mcg">mcg</option>
+          </select>
+        </div>
+      </div>
       <div><label style={labelStyle}>FREQUENCY</label><input type="text" value={form.freq} onChange={e=>setForm({...form,freq:e.target.value})} placeholder="e.g. Weekly" style={inputStyle}/></div>
       <div><label style={labelStyle}>SITE</label><input type="text" value={form.site} onChange={e=>setForm({...form,site:e.target.value})} placeholder="e.g. SubQ abdomen" style={inputStyle}/></div>
     </div>
     <div style={{marginBottom:8}}>
-      <label style={labelStyle}>VIAL INFO</label>
+      <label style={labelStyle}>VIAL INFO (freeform summary)</label>
       <input type="text" value={form.vialInfo} onChange={e=>setForm({...form,vialInfo:e.target.value})} placeholder="e.g. 10mg vial · 2ml recon" style={inputStyle}/>
     </div>
     <div style={{marginBottom:10}}>
@@ -188,15 +233,210 @@ const PeptideEditForm = ({form, setForm, onSave, onCancel, isNew}) => (
   </div>
 );
 
-// ─── PEPTIDE CARD (protocol + chart + log, all in one place) ───────────────
-const PeptideCard = ({peptide, onUpdate, onDelete, onAddLog}) => {
+// ─── QR SCANNER MODAL (camera → decode QR → return raw value) ──────────────
+const QRScannerModal = ({onDetect, onClose}) => {
+  const videoRef = useRef(null);
+  const streamRef = useRef(null);
+  const [error, setError] = useState('');
+  const supported = typeof window !== 'undefined' && 'BarcodeDetector' in window;
+
+  useEffect(() => {
+    if (!supported) { setError("QR scanning isn't supported in this browser. Paste the COA link manually instead."); return; }
+    let raf, stopped = false;
+    (async () => {
+      try {
+        const detector = new window.BarcodeDetector({formats:['qr_code']});
+        const stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});
+        streamRef.current = stream;
+        if (videoRef.current) { videoRef.current.srcObject = stream; await videoRef.current.play(); }
+        const tick = async () => {
+          if (stopped) return;
+          try {
+            const codes = await detector.detect(videoRef.current);
+            if (codes && codes.length) { onDetect(codes[0].rawValue); return; }
+          } catch(e) {}
+          raf = requestAnimationFrame(tick);
+        };
+        tick();
+      } catch(e) {
+        setError('Camera access failed: ' + (e && e.message ? e.message : 'permission denied'));
+      }
+    })();
+    return () => {
+      stopped = true;
+      if (raf) cancelAnimationFrame(raf);
+      if (streamRef.current) streamRef.current.getTracks().forEach(t=>t.stop());
+    };
+  }, []);
+
+  return (
+    <div style={{position:'fixed',inset:0,background:'rgba(0,0,0,0.88)',zIndex:1000,display:'flex',alignItems:'center',justifyContent:'center',padding:20}}>
+      <div style={{width:'100%',maxWidth:400,background:'var(--surface)',border:'1px solid var(--border)',borderRadius:8,padding:16}}>
+        <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:10}}>
+          <span style={{fontFamily:'var(--font-display)',fontWeight:700,color:'var(--gold)',fontSize:'0.85rem'}}>Scan COA QR Code</span>
+          <button onClick={onClose} style={{background:'transparent',border:'none',color:'var(--text2)',fontSize:'1rem',lineHeight:1}}>✕</button>
+        </div>
+        {error ? (
+          <div style={{color:'var(--red)',fontSize:'0.75rem',padding:'14px 0'}}>{error}</div>
+        ) : (
+          <video ref={videoRef} style={{width:'100%',borderRadius:6,background:'#000',display:'block'}} muted playsInline/>
+        )}
+        <div style={{color:'var(--text3)',fontSize:'0.65rem',marginTop:8}}>Point your camera at the QR code on the vial or box — closes automatically once read.</div>
+      </div>
+    </div>
+  );
+};
+
+// ─── VIAL ADD / EDIT FORM ────────────────────────────────────────────────────
+const VialForm = ({form, setForm, onSave, onCancel, isNew}) => {
+  const [scanning, setScanning] = useState(false);
+  const [pasteText, setPasteText] = useState('');
+  const [copied, setCopied] = useState(false);
+
+  const conc = (parseFloat(form.vialContentMg) && parseFloat(form.reconVolumeMl))
+    ? (parseFloat(form.vialContentMg)/parseFloat(form.reconVolumeMl)).toFixed(2)
+    : null;
+
+  const handleParse = () => {
+    const fields = parseClaudePaste(pasteText);
+    setForm(prev => ({...prev, ...fields}));
+  };
+
+  const copyPrompt = () => {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(CLAUDE_COA_PROMPT).then(()=>{ setCopied(true); setTimeout(()=>setCopied(false),1500); });
+    }
+  };
+
+  const handleQrDetect = (value) => {
+    setForm(prev => ({...prev, coaLink: value}));
+    setScanning(false);
+  };
+
+  const suggestDisposal = () => {
+    if (!form.bacOpenDate) return;
+    const d = new Date(form.bacOpenDate + 'T00:00:00');
+    d.setDate(d.getDate()+28);
+    setForm(prev => ({...prev, disposalDate: d.toISOString().slice(0,10)}));
+  };
+
+  return (
+    <div>
+      {scanning && <QRScannerModal onDetect={handleQrDetect} onClose={()=>setScanning(false)}/>}
+
+      <div style={{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:8,marginBottom:8}}>
+        <div><label style={labelStyle}>VENDOR</label><input type="text" value={form.vendor} onChange={e=>setForm({...form,vendor:e.target.value})} placeholder="e.g. EZPeptides" style={inputStyle}/></div>
+        <div><label style={labelStyle}>PURCHASE DATE</label><input type="date" value={form.purchaseDate} onChange={e=>setForm({...form,purchaseDate:e.target.value})} style={inputStyle}/></div>
+        <div><label style={labelStyle}>PRICE ($)</label><input type="number" step="0.01" value={form.price} onChange={e=>setForm({...form,price:e.target.value})} placeholder="e.g. 65" style={inputStyle}/></div>
+      </div>
+
+      <div style={{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:8,marginBottom:10}}>
+        <div><label style={labelStyle}>VIAL CONTENT (mg)</label><input type="number" value={form.vialContentMg} onChange={e=>setForm({...form,vialContentMg:e.target.value})} placeholder="e.g. 28" style={inputStyle}/></div>
+        <div><label style={labelStyle}>BAC WATER (ml)</label><input type="number" value={form.reconVolumeMl} onChange={e=>setForm({...form,reconVolumeMl:e.target.value})} placeholder="e.g. 1" style={inputStyle}/></div>
+        <div><label style={labelStyle}>CONCENTRATION</label>
+          <div style={{...inputStyle,background:'var(--surface3)',color:'var(--blue)',fontWeight:700}}>{conc ? `${conc} mg/ml` : '—'}</div>
+        </div>
+      </div>
+
+      <div style={{borderTop:'1px solid var(--border2)',paddingTop:10,marginBottom:10}}>
+        <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:8}}>
+          <span style={{color:'var(--text3)',fontSize:'0.65rem',letterSpacing:'0.06em',textTransform:'uppercase'}}>Certificate of Analysis</span>
+          <button onClick={()=>setScanning(true)} style={ghostBtn('var(--purple)')}>📷 Scan QR</button>
+        </div>
+        <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginBottom:8}}>
+          <div><label style={labelStyle}>LAB</label><input type="text" value={form.lab} onChange={e=>setForm({...form,lab:e.target.value})} placeholder="e.g. Janoshik" style={inputStyle}/></div>
+          <div><label style={labelStyle}>BATCH / LOT #</label><input type="text" value={form.batchNumber} onChange={e=>setForm({...form,batchNumber:e.target.value})} style={inputStyle}/></div>
+        </div>
+        <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginBottom:8}}>
+          <div><label style={labelStyle}>PURITY (%)</label><input type="number" step="0.1" value={form.purity} onChange={e=>setForm({...form,purity:e.target.value})} style={inputStyle}/></div>
+          <div><label style={labelStyle}>COA DATE</label><input type="date" value={form.coaDate} onChange={e=>setForm({...form,coaDate:e.target.value})} style={inputStyle}/></div>
+        </div>
+        <div style={{marginBottom:10}}>
+          <label style={labelStyle}>COA LINK</label>
+          <input type="text" value={form.coaLink} onChange={e=>setForm({...form,coaLink:e.target.value})} placeholder="https://... (from QR scan or pasted)" style={inputStyle}/>
+        </div>
+
+        <Card style={{background:'var(--surface3)',marginBottom:4}}>
+          <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:6,flexWrap:'wrap',gap:6}}>
+            <span style={{color:'var(--text3)',fontSize:'0.62rem'}}>Paste from Claude</span>
+            <button onClick={copyPrompt} style={{...ghostBtn('var(--text3)'),fontSize:'0.6rem'}}>{copied ? '✓ Copied' : 'Copy prompt for Claude'}</button>
+          </div>
+          <textarea value={pasteText} onChange={e=>setPasteText(e.target.value)} rows={3} placeholder={"Ask Claude to read the COA, then paste its reply here (Lab: ... / Batch: ... / Purity: ... / COA Date: ...)"} style={{...inputStyle,resize:'vertical',fontSize:'0.7rem'}}/>
+          <button onClick={handleParse} disabled={!pasteText.trim()} style={{marginTop:6,...solidBtn('var(--purple)'),opacity:pasteText.trim()?1:0.5}}>Parse & Fill Fields</button>
+        </Card>
+      </div>
+
+      <div style={{borderTop:'1px solid var(--border2)',paddingTop:10,marginBottom:10}}>
+        <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginBottom:8}}>
+          <div><label style={labelStyle}>BAC WATER OPENED</label><input type="date" value={form.bacOpenDate} onChange={e=>setForm({...form,bacOpenDate:e.target.value})} style={inputStyle}/></div>
+          <div><label style={labelStyle}>DISPOSAL DATE</label><input type="date" value={form.disposalDate} onChange={e=>setForm({...form,disposalDate:e.target.value})} style={inputStyle}/></div>
+        </div>
+        <button type="button" onClick={suggestDisposal} style={{...ghostBtn('var(--orange)'),fontSize:'0.62rem'}}>Suggest +28 days from open date</button>
+      </div>
+
+      <div style={{marginBottom:10}}>
+        <label style={labelStyle}>NOTES</label>
+        <textarea value={form.notes} onChange={e=>setForm({...form,notes:e.target.value})} rows={2} style={{...inputStyle,resize:'vertical'}}/>
+      </div>
+
+      <div style={{display:'flex',gap:8}}>
+        <button onClick={onSave} style={{background:'var(--gold)',border:'none',color:'#000',padding:'7px 16px',borderRadius:4,fontSize:'0.72rem',fontWeight:700}}>{isNew ? '+ Add Vial' : 'Save Vial'}</button>
+        <button onClick={onCancel} style={{background:'transparent',border:'1px solid var(--border2)',color:'var(--text2)',padding:'7px 16px',borderRadius:4,fontSize:'0.72rem'}}>Cancel</button>
+      </div>
+    </div>
+  );
+};
+
+// ─── VIAL LIST ITEM (compact) ────────────────────────────────────────────────
+const vialStatus = (vial) => {
+  if (!vial.bacOpenDate) return {label:'SEALED', color:'var(--text3)'};
+  const today = new Date().toISOString().slice(0,10);
+  if (vial.disposalDate && vial.disposalDate < today) return {label:'PAST DISPOSAL', color:'var(--red)'};
+  return {label:'OPEN', color:'var(--green)'};
+};
+
+const VialListItem = ({vial, onEdit, onDelete}) => {
+  const conc = (parseFloat(vial.vialContentMg) && parseFloat(vial.reconVolumeMl))
+    ? (parseFloat(vial.vialContentMg)/parseFloat(vial.reconVolumeMl)).toFixed(2) : null;
+  const status = vialStatus(vial);
+  const pastDue = status.label === 'PAST DISPOSAL';
+  return (
+    <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',flexWrap:'wrap',gap:8,padding:'8px 10px',background:'var(--surface2)',border:'1px solid var(--border)',borderRadius:5}}>
+      <div style={{display:'flex',flexDirection:'column',gap:2,minWidth:0}}>
+        <div style={{display:'flex',gap:8,alignItems:'center',flexWrap:'wrap'}}>
+          <span style={{fontWeight:700,fontSize:'0.75rem',color:'var(--text)'}}>{vial.vendor || 'Unlabeled vial'}</span>
+          <Badge color={status.color} small>{status.label}</Badge>
+          {vial.batchNumber && <span style={{color:'var(--text3)',fontSize:'0.65rem'}}>Batch {vial.batchNumber}</span>}
+        </div>
+        <div style={{color: pastDue ? 'var(--red)' : 'var(--text3)',fontSize:'0.65rem'}}>
+          {conc ? `${conc} mg/ml` : 'No concentration set'}
+          {vial.purity ? ` · ${vial.purity}% purity` : ''}
+          {vial.disposalDate ? ` · disposes ${vial.disposalDate}` : ''}
+        </div>
+      </div>
+      <div style={{display:'flex',gap:10,alignItems:'center',flexShrink:0}}>
+        {vial.coaLink && <a href={vial.coaLink} target="_blank" rel="noopener noreferrer" style={{color:'var(--blue)',fontSize:'0.65rem'}}>COA ↗</a>}
+        <button onClick={onEdit} title="Edit" style={{background:'transparent',border:'none',color:'var(--text3)',fontSize:'0.8rem',padding:2}}>✎</button>
+        <button onClick={onDelete} title="Delete" style={{background:'transparent',border:'none',color:'var(--text3)',fontSize:'0.8rem',padding:2}}>🗑</button>
+      </div>
+    </div>
+  );
+};
+
+// ─── PEPTIDE CARD (protocol + vials + chart + log, all in one place) ───────
+const PeptideCard = ({peptide, onUpdate, onDelete, onAddLog, onAddVial, onUpdateVial, onDeleteVial}) => {
   const [editing, setEditing] = useState(false);
   const [editForm, setEditForm] = useState(peptide);
   const [expanded, setExpanded] = useState(false);
   const [showLogForm, setShowLogForm] = useState(false);
   const [logForm, setLogForm] = useState(EMPTY_LOG_FORM);
+  const [addingVial, setAddingVial] = useState(false);
+  const [newVialForm, setNewVialForm] = useState(EMPTY_VIAL_FORM);
+  const [editingVialId, setEditingVialId] = useState(null);
+  const [editVialForm, setEditVialForm] = useState(EMPTY_VIAL_FORM);
 
   const logs = peptide.logs || [];
+  const vials = peptide.vials || [];
   const sortedLogs = [...logs].sort((a,b)=>a.date.localeCompare(b.date));
   const totalDosed = logs.reduce((s,l)=>s+(l.dose||0),0);
   const lastLog = sortedLogs[sortedLogs.length-1];
@@ -204,6 +444,17 @@ const PeptideCard = ({peptide, onUpdate, onDelete, onAddLog}) => {
   const startEdit = () => { setEditForm(peptide); setEditing(true); };
   const saveEdit = () => { if(!editForm.name.trim()) return; onUpdate(peptide.id, editForm); setEditing(false); };
   const cancelEdit = () => { setEditForm(peptide); setEditing(false); };
+
+  // Auto-suggest units from the selected vial's concentration once dose is entered
+  useEffect(() => {
+    if (!logForm.vialId || !logForm.dose || logForm.units) return;
+    const vial = vials.find(v=>v.id===logForm.vialId);
+    if (!vial) return;
+    const conc = parseFloat(vial.vialContentMg)/parseFloat(vial.reconVolumeMl);
+    if (!conc) return;
+    const suggested = Math.round((parseFloat(logForm.dose)/conc)*100);
+    if (suggested > 0) setLogForm(f => (f.units ? f : {...f, units:String(suggested)}));
+  }, [logForm.vialId, logForm.dose]);
 
   const handleAddLog = () => {
     if (!logForm.date || !logForm.dose) return;
@@ -214,7 +465,19 @@ const PeptideCard = ({peptide, onUpdate, onDelete, onAddLog}) => {
   };
 
   const handleDelete = () => {
-    if (window.confirm(`Remove ${peptide.name}? This deletes its dose history too.`)) onDelete(peptide.id);
+    if (window.confirm(`Remove ${peptide.name}? This deletes its dose history and vials too.`)) onDelete(peptide.id);
+  };
+
+  const handleAddVial = () => {
+    onAddVial(peptide.id, {id: genId(), ...newVialForm});
+    setNewVialForm(EMPTY_VIAL_FORM);
+    setAddingVial(false);
+  };
+
+  const startEditVial = (vial) => { setEditVialForm(vial); setEditingVialId(vial.id); };
+  const saveEditVial = () => { onUpdateVial(peptide.id, editingVialId, editVialForm); setEditingVialId(null); };
+  const deleteVial = (vialId) => {
+    if (window.confirm('Remove this vial? Dose log entries that reference it will show as "vial removed".')) onDeleteVial(peptide.id, vialId);
   };
 
   if (editing) {
@@ -240,7 +503,7 @@ const PeptideCard = ({peptide, onUpdate, onDelete, onAddLog}) => {
       </div>
 
       <div style={{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:'6px 16px',marginTop:10}}>
-        <div><span style={labelStyle}>DOSE</span><span style={valStyle}>{peptide.dose || '—'}</span></div>
+        <div><span style={labelStyle}>DOSE</span><span style={valStyle}>{peptide.doseValue ? `${peptide.doseValue}${peptide.doseUnit||'mg'}` : '—'}</span></div>
         <div><span style={labelStyle}>FREQUENCY</span><span style={valStyle}>{peptide.freq || '—'}</span></div>
         <div><span style={labelStyle}>SITE</span><span style={valStyle}>{peptide.site || '—'}</span></div>
       </div>
@@ -261,7 +524,37 @@ const PeptideCard = ({peptide, onUpdate, onDelete, onAddLog}) => {
         <MiniChart logs={logs} color={peptide.color}/>
       </div>
 
-      <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginTop:10,gap:8,flexWrap:'wrap'}}>
+      {/* ─── VIALS ─── */}
+      <div style={{marginTop:14,borderTop:'1px solid var(--border2)',paddingTop:12}}>
+        <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:8}}>
+          <span style={{color:'var(--text3)',fontSize:'0.65rem',letterSpacing:'0.06em',textTransform:'uppercase'}}>Vials ({vials.length})</span>
+          <button onClick={()=>setAddingVial(!addingVial)} style={ghostBtn('var(--blue)')}>{addingVial ? '✕ Cancel' : '+ Add Vial'}</button>
+        </div>
+
+        {addingVial && (
+          <Card style={{marginBottom:10,borderColor:'var(--blue)'}}>
+            <VialForm form={newVialForm} setForm={setNewVialForm} onSave={handleAddVial} onCancel={()=>setAddingVial(false)} isNew/>
+          </Card>
+        )}
+
+        <div style={{display:'flex',flexDirection:'column',gap:6}}>
+          {vials.map(v => (
+            editingVialId === v.id ? (
+              <Card key={v.id} style={{borderColor:'var(--blue)'}}>
+                <VialForm form={editVialForm} setForm={setEditVialForm} onSave={saveEditVial} onCancel={()=>setEditingVialId(null)} isNew={false}/>
+              </Card>
+            ) : (
+              <VialListItem key={v.id} vial={v} onEdit={()=>startEditVial(v)} onDelete={()=>deleteVial(v.id)}/>
+            )
+          ))}
+          {vials.length === 0 && !addingVial && (
+            <div style={{textAlign:'center',color:'var(--text3)',fontSize:'0.68rem',padding:'8px 0'}}>No vials tracked yet.</div>
+          )}
+        </div>
+      </div>
+
+      {/* ─── DOSE LOG ─── */}
+      <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginTop:14,gap:8,flexWrap:'wrap'}}>
         <button onClick={()=>setExpanded(!expanded)} style={ghostBtn(peptide.color)}>
           {expanded ? '▲ Hide log' : `▼ View log (${logs.length})`}
         </button>
@@ -281,10 +574,21 @@ const PeptideCard = ({peptide, onUpdate, onDelete, onAddLog}) => {
               <input type="number" value={logForm.units} onChange={e=>setLogForm({...logForm,units:e.target.value})} placeholder="8" style={inputStyle}/></div>
           </div>
           <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginBottom:8}}>
-            <div><label style={labelStyle}>SITE / VIAL</label>
-              <input type="text" value={logForm.detail} onChange={e=>setLogForm({...logForm,detail:e.target.value})} placeholder="Right shoulder / V4..." style={inputStyle}/></div>
-            <div><label style={labelStyle}>NOTES</label>
-              <input type="text" value={logForm.notes} onChange={e=>setLogForm({...logForm,notes:e.target.value})} style={inputStyle}/></div>
+            <div><label style={labelStyle}>VIAL</label>
+              <select value={logForm.vialId} onChange={e=>setLogForm({...logForm,vialId:e.target.value})} style={inputStyle}>
+                <option value="">— unspecified —</option>
+                {vials.map(v => {
+                  const conc = (parseFloat(v.vialContentMg) && parseFloat(v.reconVolumeMl)) ? (parseFloat(v.vialContentMg)/parseFloat(v.reconVolumeMl)).toFixed(1) : '?';
+                  return <option key={v.id} value={v.id}>{v.vendor||'Vial'}{v.batchNumber?` · ${v.batchNumber}`:''} · {conc}mg/ml</option>;
+                })}
+              </select>
+            </div>
+            <div><label style={labelStyle}>SITE</label>
+              <input type="text" value={logForm.site} onChange={e=>setLogForm({...logForm,site:e.target.value})} placeholder="Right shoulder..." style={inputStyle}/></div>
+          </div>
+          <div style={{marginBottom:8}}>
+            <label style={labelStyle}>NOTES</label>
+            <input type="text" value={logForm.notes} onChange={e=>setLogForm({...logForm,notes:e.target.value})} style={inputStyle}/>
           </div>
           <button onClick={handleAddLog} style={{background:peptide.color,border:'none',color:'#000',padding:'6px 16px',borderRadius:4,fontSize:'0.72rem',fontWeight:700}}>Save Entry</button>
         </Card>
@@ -295,22 +599,26 @@ const PeptideCard = ({peptide, onUpdate, onDelete, onAddLog}) => {
           {logs.length === 0 && (
             <div style={{textAlign:'center',color:'var(--text3)',fontSize:'0.72rem',padding:'10px 0'}}>No entries yet.</div>
           )}
-          {[...sortedLogs].reverse().map((l,i) => (
-            <div key={i} style={{display:'grid',gridTemplateColumns:'100px 60px 50px auto 1fr',gap:8,alignItems:'center',padding:'7px 10px',background:'var(--surface2)',border:'1px solid var(--border)',borderRadius:5,fontSize:'0.72rem'}}>
-              <span style={{color:'var(--text2)'}}>{l.date}</span>
-              <span style={{color:peptide.color,fontWeight:700}}>{l.dose}mg</span>
-              <span style={{color:'var(--text3)'}}>{l.units}u</span>
-              <span style={{color:'var(--text3)',fontSize:'0.65rem'}}>{l.detail||''}</span>
-              <span style={{color:'var(--text2)',fontSize:'0.65rem'}}>{l.notes||''}</span>
-            </div>
-          ))}
+          {[...sortedLogs].reverse().map((l,i) => {
+            const vial = l.vialId ? vials.find(v=>v.id===l.vialId) : null;
+            const vialLabel = l.vialId ? (vial ? (vial.vendor||'Vial') + (vial.batchNumber?` #${vial.batchNumber}`:'') : 'vial removed') : '';
+            return (
+              <div key={i} style={{display:'grid',gridTemplateColumns:'100px 60px 50px auto 1fr',gap:8,alignItems:'center',padding:'7px 10px',background:'var(--surface2)',border:'1px solid var(--border)',borderRadius:5,fontSize:'0.72rem'}}>
+                <span style={{color:'var(--text2)'}}>{l.date}</span>
+                <span style={{color:peptide.color,fontWeight:700}}>{l.dose}mg</span>
+                <span style={{color:'var(--text3)'}}>{l.units}u</span>
+                <span style={{color:'var(--text3)',fontSize:'0.65rem'}}>{l.site || vialLabel}</span>
+                <span style={{color:'var(--text2)',fontSize:'0.65rem'}}>{l.notes||''}</span>
+              </div>
+            );
+          })}
         </div>
       )}
     </Card>
   );
 };
 
-// ─── VIAL CALCULATOR WIDGET (lives at the top of Protocol) ──────────────────
+// ─── VIAL CALCULATOR WIDGET (generic — lives at the top of Protocol) ───────
 const VialCalcWidget = () => {
   const [mg, setMg] = useState('');
   const [ml, setMl] = useState('');
@@ -365,13 +673,13 @@ const VialCalcWidget = () => {
 };
 
 // ─── TAB: PROTOCOL (hub — vial calc + add peptide + peptide cards) ──────────
-const ProtocolTab = ({peptides, onAddPeptide, onUpdatePeptide, onDeletePeptide, onAddLog}) => {
+const ProtocolTab = ({peptides, onAddPeptide, onUpdatePeptide, onDeletePeptide, onAddLog, onAddVial, onUpdateVial, onDeleteVial}) => {
   const [addingNew, setAddingNew] = useState(false);
   const [newForm, setNewForm] = useState(EMPTY_PEPTIDE_FORM);
 
   const handleAddNew = () => {
     if (!newForm.name.trim()) return;
-    onAddPeptide({ id: genId(), ...newForm, logs: [] });
+    onAddPeptide({ id: genId(), ...newForm, logs: [], vials: [] });
     setNewForm(EMPTY_PEPTIDE_FORM);
     setAddingNew(false);
   };
@@ -398,7 +706,9 @@ const ProtocolTab = ({peptides, onAddPeptide, onUpdatePeptide, onDeletePeptide, 
 
       <div style={{display:'flex',flexDirection:'column',gap:10}}>
         {peptides.map(p => (
-          <PeptideCard key={p.id} peptide={p} onUpdate={onUpdatePeptide} onDelete={onDeletePeptide} onAddLog={onAddLog}/>
+          <PeptideCard key={p.id} peptide={p}
+            onUpdate={onUpdatePeptide} onDelete={onDeletePeptide} onAddLog={onAddLog}
+            onAddVial={onAddVial} onUpdateVial={onUpdateVial} onDeleteVial={onDeleteVial}/>
         ))}
         {peptides.length === 0 && (
           <Card style={{textAlign:'center',color:'var(--text3)',fontSize:'0.75rem'}}>No peptides yet — tap "+ Add Peptide" to start tracking one.</Card>
@@ -469,6 +779,10 @@ function App() {
   const deletePeptide = (id) => setPeptides(prev => prev.filter(p => p.id!==id));
   const addLog = (id, entry) => setPeptides(prev => prev.map(p => p.id===id ? {...p, logs:[...(p.logs||[]), entry]} : p));
 
+  const addVial = (peptideId, vial) => setPeptides(prev => prev.map(p => p.id===peptideId ? {...p, vials:[...(p.vials||[]), vial]} : p));
+  const updateVial = (peptideId, vialId, fields) => setPeptides(prev => prev.map(p => p.id===peptideId ? {...p, vials:(p.vials||[]).map(v=>v.id===vialId?{...v,...fields}:v)} : p));
+  const deleteVial = (peptideId, vialId) => setPeptides(prev => prev.map(p => p.id===peptideId ? {...p, vials:(p.vials||[]).filter(v=>v.id!==vialId)} : p));
+
   const activeCount = peptides.filter(p=>p.status==='active').length;
 
   return (
@@ -499,7 +813,9 @@ function App() {
 
       {/* Content */}
       <div style={{padding:'20px',maxWidth:860,margin:'0 auto'}}>
-        {tab===0 && <ProtocolTab peptides={peptides} onAddPeptide={addPeptide} onUpdatePeptide={updatePeptide} onDeletePeptide={deletePeptide} onAddLog={addLog}/>}
+        {tab===0 && <ProtocolTab peptides={peptides}
+          onAddPeptide={addPeptide} onUpdatePeptide={updatePeptide} onDeletePeptide={deletePeptide} onAddLog={addLog}
+          onAddVial={addVial} onUpdateVial={updateVial} onDeleteVial={deleteVial}/>}
         {tab===1 && <History/>}
       </div>
     </div>
