@@ -1,0 +1,15 @@
+# Minimal SearXNG config for Open WebUI.
+# The key line is `formats: [html, json]` — without json, SearXNG returns 403
+# to Open WebUI and web search silently returns nothing.
+use_default_settings: true
+
+server:
+  secret_key: "CHANGE_ME_run_openssl_rand_hex_32"
+  limiter: false          # the limiter blocks Open WebUI's container requests
+  image_proxy: false
+
+search:
+  safe_search: 0
+  formats:
+    - html
+    - json

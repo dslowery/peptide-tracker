@@ -1,0 +1,76 @@
+# Open WebUI + web search (SearXNG) + browser control (Playwright MCP)
+# Run on the devbox:  docker compose up -d
+#
+# Uses the same "open-webui" data volume as the standard Open WebUI install,
+# so existing chats/users/models are kept. If your current install uses a
+# different volume name, change it at the bottom before starting.
+
+services:
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:main
+    container_name: open-webui
+    restart: unless-stopped
+    ports:
+      - "3000:8080"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # lets the container reach Ollama on the host
+    environment:
+      # Ollama running on the devbox host (it must listen on 0.0.0.0, see README)
+      OLLAMA_BASE_URL: "http://host.docker.internal:11434"
+
+      # IMPORTANT: Open WebUI saves most settings in its database after first start
+      # and then IGNORES these env vars. This makes the values below take effect
+      # on every start. Remove it later if you'd rather manage settings in the UI.
+      ENABLE_PERSISTENT_CONFIG: "false"
+
+      # Web search
+      ENABLE_WEB_SEARCH: "true"
+      WEB_SEARCH_ENGINE: "searxng"
+      SEARXNG_QUERY_URL: "http://searxng:8080/search?q=<query>"
+      WEB_SEARCH_RESULT_COUNT: "5"
+      WEB_SEARCH_CONCURRENT_REQUESTS: "5"
+      # Older Open WebUI versions used these names; harmless on newer ones
+      ENABLE_RAG_WEB_SEARCH: "true"
+      RAG_WEB_SEARCH_ENGINE: "searxng"
+
+      # Let the model fetch arbitrary URLs it finds
+      ENABLE_WEB_LOADER_SSL_VERIFICATION: "true"
+    volumes:
+      - open-webui:/app/backend/data
+    depends_on:
+      - searxng
+      - playwright-mcp
+
+  searxng:
+    image: searxng/searxng:latest
+    container_name: searxng
+    restart: unless-stopped
+    volumes:
+      - ./searxng:/etc/searxng:rw
+    environment:
+      SEARXNG_BASE_URL: "http://searxng:8080/"
+
+  # Real Chromium the models can drive: open pages, click, fill forms, submit.
+  # Exposed to Open WebUI as an MCP server at http://playwright-mcp:8931/mcp
+  playwright-mcp:
+    image: mcr.microsoft.com/playwright/mcp:latest
+    container_name: playwright-mcp
+    restart: unless-stopped
+    init: true
+    command:
+      - "--headless"
+      - "--browser"
+      - "chromium"
+      - "--no-sandbox"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "8931"
+      - "--allowed-hosts"
+      - "*"
+    ports:
+      - "127.0.0.1:8931:8931"   # only reachable from the devbox itself
+
+volumes:
+  open-webui:
+    external: true   # reuse existing data; run `docker volume create open-webui` if it doesn't exist
